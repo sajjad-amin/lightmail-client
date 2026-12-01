@@ -36,12 +36,29 @@ export function sanitizeComposerHtml(
   rawHtml: string,
   allowDataCid = false
 ): string {
-  return DOMPurify.sanitize(rawHtml || "", {
+  const clean = DOMPurify.sanitize(rawHtml || "", {
     FORBID_TAGS: COMPOSER_FORBID_TAGS,
     FORBID_ATTR: COMPOSER_FORBID_ATTR,
     ALLOW_DATA_ATTR: false,
     ADD_ATTR: allowDataCid ? ["data-cid", "data-blob-id", "dir"] : ["dir"],
   });
+
+  if (!/url\s*\(|expression\s*\(|@import/i.test(clean)) {
+    return clean;
+  }
+
+  const doc = new DOMParser().parseFromString(clean, "text/html");
+  for (const el of Array.from(doc.querySelectorAll("[style]"))) {
+    const styleVal = el.getAttribute("style") || "";
+    if (/url\s*\(|expression\s*\(|@import/i.test(styleVal)) {
+      const safe = styleVal
+        .replace(/url\s*\([^)]*\)/gi, "none")
+        .replace(/expression\s*\([^)]*\)/gi, "none")
+        .replace(/@import[^;]*;?/gi, "");
+      el.setAttribute("style", safe);
+    }
+  }
+  return doc.body.innerHTML;
 }
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

@@ -6,7 +6,11 @@ import {
   Trash2,
   X,
 } from "lucide-react";
-import { ComposerToolbar } from "@/components/ComposerToolbar";
+import {
+  ComposerToolbar,
+  type BlockStyleTag,
+  type FontSizeOption,
+} from "@/components/ComposerToolbar";
 import { RecipientInput } from "@/components/RecipientInput";
 import { Button } from "@/components/ui/button";
 import {
@@ -125,6 +129,7 @@ export function ComposerForm({
   const sendingRef = useRef(false);
   const draftTimerRef = useRef<number | null>(null);
   const draftSeqRef = useRef(0);
+  const savedRangeRef = useRef<Range | null>(null);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -263,13 +268,82 @@ export function ComposerForm({
     setErrorMsg(null);
   };
 
+  const saveSelection = () => {
+    const editor = editorRef.current;
+    const sel = window.getSelection();
+    if (!editor || !sel || sel.rangeCount === 0) return;
+    const range = sel.getRangeAt(0);
+    if (editor.contains(range.commonAncestorContainer)) {
+      savedRangeRef.current = range.cloneRange();
+    }
+  };
+
+  const restoreSelection = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    editor.focus();
+    const sel = window.getSelection();
+    if (sel && savedRangeRef.current && editor.contains(savedRangeRef.current.commonAncestorContainer)) {
+      sel.removeAllRanges();
+      sel.addRange(savedRangeRef.current);
+    }
+  };
+
   const execFormat = (cmd: string, value?: string) => {
-    editorRef.current?.focus();
+    restoreSelection();
     document.execCommand(cmd, false, value);
+    saveSelection();
+    markDirty();
+  };
+
+  const applyBlockStyle = (tag: BlockStyleTag) => {
+    restoreSelection();
+    document.execCommand("formatBlock", false, `<${tag}>`);
+    saveSelection();
+    markDirty();
+  };
+
+  const applyFontSize = (size: FontSizeOption) => {
+    restoreSelection();
+    const editor = editorRef.current;
+    if (!editor) return;
+    document.execCommand("styleWithCSS", false, "false");
+    document.execCommand("fontSize", false, "7");
+    const fonts = Array.from(editor.querySelectorAll('font[size="7"]'));
+    for (const fontEl of fonts) {
+      const span = document.createElement("span");
+      span.style.fontSize = size;
+      while (fontEl.firstChild) {
+        span.appendChild(fontEl.firstChild);
+      }
+      fontEl.replaceWith(span);
+    }
+    saveSelection();
+    markDirty();
+  };
+
+  const applyTextColor = (color: string | null) => {
+    restoreSelection();
+    if (color) {
+      document.execCommand("styleWithCSS", false, "true");
+      document.execCommand("foreColor", false, color);
+    } else {
+      document.execCommand("removeFormat");
+    }
+    saveSelection();
+    markDirty();
+  };
+
+  const applyHighlightColor = (color: string | null) => {
+    restoreSelection();
+    document.execCommand("styleWithCSS", false, "true");
+    document.execCommand("hiliteColor", false, color ?? "transparent");
+    saveSelection();
     markDirty();
   };
 
   const handleInsertLink = () => {
+    saveSelection();
     const url = window.prompt("Enter URL (https://...)");
     if (url && /^https?:\/\//i.test(url.trim())) {
       execFormat("createLink", url.trim());
@@ -643,11 +717,16 @@ export function ComposerForm({
         </div>
       )}
 
-      {/* Minimal Formatting Toolbar */}
+      {/* Rich-Text Formatting Toolbar */}
       <ComposerToolbar
         inlineImageInputRef={inlineImageInputRef}
         uploadingInlineCount={uploadingInlineCount}
+        onSaveSelection={saveSelection}
         onExecFormat={execFormat}
+        onApplyBlockStyle={applyBlockStyle}
+        onApplyFontSize={applyFontSize}
+        onApplyTextColor={applyTextColor}
+        onApplyHighlightColor={applyHighlightColor}
         onInsertLink={handleInsertLink}
         onInsertInlineImage={(file) => void insertInlineImageFile(file)}
       />
@@ -670,7 +749,9 @@ export function ComposerForm({
           onInput={markDirty}
           onPaste={handleEditorPaste}
           onKeyDown={handleEditorKeyDown}
-          className="min-h-24 outline-none leading-relaxed [&_a]:text-primary [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+          onMouseUp={saveSelection}
+          onKeyUp={saveSelection}
+          className="min-h-24 outline-none leading-relaxed [&_h1]:text-xl [&_h1]:font-bold [&_h1]:my-1.5 [&_h2]:text-lg [&_h2]:font-semibold [&_h2]:my-1 [&_h3]:text-base [&_h3]:font-semibold [&_h3]:my-1 [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_blockquote]:my-1.5 [&_blockquote]:text-muted-foreground [&_pre]:rounded-md [&_pre]:bg-muted [&_pre]:p-2.5 [&_pre]:font-mono [&_pre]:text-xs [&_pre]:my-1.5 [&_a]:text-primary [&_a]:underline [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
         />
 
         {initial.quotedHtml && (

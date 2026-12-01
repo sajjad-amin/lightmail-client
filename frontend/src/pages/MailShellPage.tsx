@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Menu, PenSquare, RefreshCw, WifiOff } from "lucide-react";
+import { AlertCircle, Menu, PenSquare, RefreshCw, WifiOff, X } from "lucide-react";
 import { ComposeDialog } from "@/components/ComposeDialog";
 import type { ComposerInitialData } from "@/components/ComposerForm";
 import { ConversationPane, type ReplyMode } from "@/components/ConversationPane";
@@ -75,6 +75,7 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
   const [folderModal, setFolderModal] = useState<FolderModalState>(null);
   const [folderBusy, setFolderBusy] = useState(false);
   const [folderError, setFolderError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [inlineModeRequest, setInlineModeRequest] = useState<{
     mode: ReplyMode;
     nonce: number;
@@ -408,12 +409,20 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
     mailboxId?: string,
     targetMailboxId?: string
   ) => {
-    await postAction(slotIndex, {
-      action,
-      threadIds,
-      mailboxId,
-      targetMailboxId,
-    });
+    setActionError(null);
+    try {
+      await postAction(slotIndex, {
+        action,
+        threadIds,
+        mailboxId,
+        targetMailboxId,
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Failed to complete action."
+      );
+      return;
+    }
     if (
       threadId &&
       threadIds.includes(threadId) &&
@@ -615,6 +624,23 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
             <RefreshCw className="h-3 w-3" />
             Retry
           </Button>
+        </div>
+      )}
+
+      {actionError && (
+        <div className="flex items-center justify-between border-b border-destructive/30 bg-destructive/10 px-4 py-1.5 text-xs text-destructive">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+            <span>{actionError}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActionError(null)}
+            className="rounded p-0.5 hover:bg-destructive/15 cursor-pointer"
+            title="Dismiss"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
         </div>
       )}
 

@@ -34,13 +34,24 @@ impl JmapClient {
         }
 
         let needs_mailboxes = matches!(req.action.as_str(), "archive" | "trash" | "spam");
-        let mailboxes = if needs_mailboxes {
+        let mut mailboxes = if needs_mailboxes {
             self.fetch_mailboxes_and_quota(email, password)
                 .await?
                 .mailboxes
         } else {
             vec![]
         };
+
+        if req.action == "archive"
+            && !mailboxes.iter().any(|m| {
+                m.role.as_deref() == Some("archive") || m.name.eq_ignore_ascii_case("archive")
+            })
+        {
+            let created = self
+                .ensure_archive_mailbox(&session.api_url, &account_id, email, password)
+                .await?;
+            mailboxes.push(created);
+        }
 
         // Resolve threadIds -> emailIds if needed
         let mut target_email_ids: Vec<String> = req.email_ids.clone();
@@ -216,6 +227,73 @@ impl JmapClient {
             affected_emails: total_deleted,
         })
     }
+
+    async fn ensure_archive_mailbox(
+        &self,
+        api_url: &str,
+        account_id: &str,
+        email: &str,
+        password: &str,
+    ) -> Result<MailboxItem, AppError> {
+        for include_role in [true, false] {
+            let mut mb_obj = Map::new();
+            mb_obj.insert("name".into(), Value::String("Archive".into()));
+            if include_role {
+                mb_obj.insert("role".into(), Value::String("archive".into()));
+            }
+            let resp = self
+                .call_jmap(
+                    api_url,
+                    email,
+                    password,
+                    vec![JMAP_CORE, JMAP_MAIL],
+                    vec![json!([
+                        "Mailbox/set",
+                        {
+                            "accountId": account_id,
+                            "create": {
+                                "archive_mb": Value::Object(mb_obj)
+                            }
+                        },
+                        "ma0"
+                    ])],
+                )
+                .await?;
+
+            if let Ok(responses) = extract_method_responses(&resp) {
+                for (method_name, result_obj, call_id) in iter_method_responses(responses) {
+                    if method_name == "Mailbox/set" && call_id == "ma0" {
+                        if let Some(id) = result_obj
+                            .get("created")
+                            .and_then(|c| c.get("archive_mb"))
+                            .and_then(|m| m.get("id"))
+                            .and_then(|v| v.as_str())
+                        {
+                            return Ok(MailboxItem {
+                                id: id.to_string(),
+                                name: "Archive".to_string(),
+                                role: if include_role {
+                                    Some("archive".to_string())
+                                } else {
+                                    None
+                                },
+                                parent_id: None,
+                                sort_order: 0,
+                                total_emails: 0,
+                                unread_emails: 0,
+                                total_threads: 0,
+                                unread_threads: 0,
+                            });
+                        }
+                    }
+                }
+            }
+        }
+
+        Err(AppError::BadRequest(
+            "Unable to create Archive mailbox on mail server.".into(),
+        ))
+    }
 }
 
 pub fn build_email_patch(
@@ -232,9 +310,9 @@ pub fn build_email_patch(
             let inbox = mailboxes
                 .iter()
                 .find(|m| m.role.as_deref() == Some("inbox"));
-            let archive = mailboxes
-                .iter()
-                .find(|m| m.role.as_deref() == Some("archive"));
+            let archive = mailboxes.iter().find(|m| {
+                m.role.as_deref() == Some("archive") || m.name.eq_ignore_ascii_case("archive")
+            });
             let mut patch = Map::new();
             if let Some(ib) = inbox {
                 patch.insert(format!("mailboxIds/{}", ib.id), Value::Null);

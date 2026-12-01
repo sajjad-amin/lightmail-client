@@ -531,3 +531,40 @@ fn build_reorder_mailboxes_patch_emits_sequential_sort_order() {
     assert_eq!(patch["update"]["mb-b"]["sortOrder"], 110);
     assert_eq!(patch["update"]["mb-c"]["sortOrder"], 120);
 }
+
+#[test]
+fn archive_patch_matches_archive_by_role_or_name() {
+    let mailboxes = vec![
+        MailboxItem {
+            id: "mb-inbox".into(),
+            name: "Inbox".into(),
+            role: Some("inbox".into()),
+            parent_id: None,
+            sort_order: 1,
+            total_emails: 0,
+            unread_emails: 0,
+            total_threads: 0,
+            unread_threads: 0,
+        },
+        MailboxItem {
+            id: "mb-arch".into(),
+            name: "Archive".into(),
+            role: None,
+            parent_id: None,
+            sort_order: 100,
+            total_emails: 0,
+            unread_emails: 0,
+            total_threads: 0,
+            unread_threads: 0,
+        },
+    ];
+
+    let patch = build_email_patch("archive", &mailboxes, None).unwrap();
+    assert_eq!(
+        patch,
+        json!({
+            "mailboxIds/mb-inbox": null,
+            "mailboxIds/mb-arch": true
+        })
+    );
+}

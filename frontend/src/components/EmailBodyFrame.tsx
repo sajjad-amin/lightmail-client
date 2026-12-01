@@ -18,6 +18,25 @@ interface SanitizedResult {
   blockedImages: number;
 }
 
+function trimTrailingEmptyNodes(container: HTMLElement) {
+  const isEmptyNode = (node: Node): boolean => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      return !(node.textContent ?? "").replace(/\u00a0/g, " ").trim();
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return false;
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+    if (tag === "br") return true;
+    if (["img", "hr", "table", "video", "audio"].includes(tag)) return false;
+    if (el.querySelector("img, hr, table, video, audio")) return false;
+    return !(el.textContent ?? "").replace(/\u00a0/g, " ").trim();
+  };
+
+  while (container.lastChild && isEmptyNode(container.lastChild)) {
+    container.removeChild(container.lastChild);
+  }
+}
+
 export function sanitizeEmailHtml(
   rawHtml: string,
   slot: number,
@@ -164,13 +183,15 @@ export function sanitizeEmailHtml(
     }
   }
 
+  trimTrailingEmptyNodes(doc.body);
+
   return {
     html: doc.body.innerHTML,
     blockedImages,
   };
 }
 
-function buildSrcDoc(bodyHtml: string, textScale = 1): string {
+export function buildSrcDoc(bodyHtml: string, textScale = 1): string {
   const basePx = Math.round(14 * textScale);
   return `<!doctype html>
 <html>
@@ -182,6 +203,8 @@ function buildSrcDoc(bodyHtml: string, textScale = 1): string {
   html, body {
     margin: 0;
     padding: 0;
+    height: auto !important;
+    min-height: 0 !important;
     background: #ffffff;
     color: #18181b;
     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
@@ -190,8 +213,20 @@ function buildSrcDoc(bodyHtml: string, textScale = 1): string {
     word-wrap: break-word;
     overflow-wrap: anywhere;
   }
+  #lm-body-root {
+    padding: 14px 16px;
+  }
+  #lm-body-root > :first-child { margin-top: 0; }
+  #lm-body-root > :last-child { margin-bottom: 0; }
+  #lm-body-root p { margin: 0 0 0.65em 0; }
+  #lm-body-root h1 { font-size: 1.45em; font-weight: 700; margin: 0.6em 0 0.35em 0; line-height: 1.25; }
+  #lm-body-root h2 { font-size: 1.25em; font-weight: 600; margin: 0.55em 0 0.3em 0; line-height: 1.3; }
+  #lm-body-root h3 { font-size: 1.1em; font-weight: 600; margin: 0.5em 0 0.25em 0; line-height: 1.35; }
+  #lm-body-root ul, #lm-body-root ol { margin: 0.35em 0 0.65em 0; padding-left: 1.4em; }
+  #lm-body-root > :last-child:is(p, ul, ol, h1, h2, h3, pre, blockquote) { margin-bottom: 0; }
   img { max-width: 100%; height: auto; }
-  pre, code { white-space: pre-wrap; max-width: 100%; overflow-x: auto; }
+  pre, code { white-space: pre-wrap; max-width: 100%; overflow-x: auto; font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+  pre { background: #f4f4f5; padding: 0.65em 0.8em; border-radius: 6px; margin: 0.5em 0; }
   blockquote {
     margin: 0.5rem 0 0.5rem 0.25rem;
     padding-left: 0.75rem;
@@ -202,7 +237,7 @@ function buildSrcDoc(bodyHtml: string, textScale = 1): string {
   table { max-width: 100%; }
 </style>
 </head>
-<body>${bodyHtml}</body>
+<body><div id="lm-body-root">${bodyHtml}</div></body>
 </html>`;
 }
 
@@ -214,12 +249,13 @@ export function EmailBodyFrame({
 }: EmailBodyFrameProps) {
   const [showRemoteImages, setShowRemoteImages] = useState(false);
   const [showQuoted, setShowQuoted] = useState(false);
-  const [iframeHeight, setIframeHeight] = useState(140);
+  const [iframeHeight, setIframeHeight] = useState(44);
   const [textScale, setTextScale] = useState(() => {
     const p = loadDisplayPrefs();
     return p.mode === "text" ? p.scale / 100 : 1;
   });
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
   useEffect(() => {
     const handler = (e: Event) => {
@@ -276,14 +312,53 @@ export function EmailBodyFrame({
     if (!el) return;
     try {
       const doc = el.contentDocument;
-      if (doc?.body) {
-        const next = Math.max(80, doc.body.scrollHeight + 12);
+      const root = doc?.getElementById("lm-body-root") ?? doc?.body;
+      if (root) {
+        const measured = Math.max(
+          root.getBoundingClientRect().height,
+          root.offsetHeight
+        );
+        const next = Math.max(44, Math.ceil(measured));
         setIframeHeight(next);
       }
     } catch {
       // ignore if sandbox restricts
     }
   };
+
+  const handleIframeLoad = () => {
+    syncHeight();
+    const el = iframeRef.current;
+    if (!el) return;
+    try {
+      const doc = el.contentDocument;
+      const root = doc?.getElementById("lm-body-root") ?? doc?.body;
+      if (!doc || !root) return;
+
+      resizeObserverRef.current?.disconnect();
+      if (typeof ResizeObserver !== "undefined") {
+        const ro = new ResizeObserver(() => syncHeight());
+        ro.observe(root);
+        resizeObserverRef.current = ro;
+      }
+
+      const imgs = Array.from(doc.querySelectorAll("img"));
+      for (const img of imgs) {
+        if (!img.complete) {
+          img.addEventListener("load", syncHeight, { once: true });
+          img.addEventListener("error", syncHeight, { once: true });
+        }
+      }
+    } catch {
+      // ignore if sandbox restricts
+    }
+  };
+
+  useEffect(() => {
+    return () => {
+      resizeObserverRef.current?.disconnect();
+    };
+  }, []);
 
   if (combinedBodyHtml !== null) {
     return (
@@ -307,15 +382,15 @@ export function EmailBodyFrame({
           </div>
         )}
 
-        <div className="overflow-hidden rounded-md border bg-white p-3">
+        <div className="overflow-hidden rounded-md border bg-white">
           <iframe
             ref={iframeRef}
             title="Email content"
             sandbox="allow-same-origin allow-popups allow-popups-to-escape-sandbox"
             srcDoc={buildSrcDoc(combinedBodyHtml, textScale)}
-            onLoad={syncHeight}
+            onLoad={handleIframeLoad}
             style={{ height: `${iframeHeight}px` }}
-            className="w-full border-0 bg-white"
+            className="block w-full border-0 bg-white"
           />
         </div>
 

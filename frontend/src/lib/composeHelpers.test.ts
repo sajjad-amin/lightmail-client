@@ -344,4 +344,30 @@ describe("buildQuotedHtml", () => {
     ]);
     expect(replyAll.cc).toEqual([{ name: "Other", email: "other@example.org" }]);
   });
+
+  it("preserves rich-text formatting tags and safe inline styles while stripping dangerous CSS url() and XSS", async () => {
+    const { sanitizeComposerHtml } = await import("./composeHelpers");
+    const rich = [
+      "<h1>Heading 1</h1>",
+      "<h2>Heading 2</h2>",
+      "<blockquote>Quoted line</blockquote>",
+      "<pre>const x = 1;</pre>",
+      "<s>Strikethrough</s>",
+      '<span style="font-size: 18px; color: rgb(220, 38, 38);">Styled</span>',
+      '<div style="background: url(https://evil.test/x);">Bad CSS</div>',
+      '<script>alert(1)</script><svg onload="alert(2)"></svg>',
+    ].join("");
+
+    const clean = sanitizeComposerHtml(rich, false);
+    expect(clean).toContain("<h1>Heading 1</h1>");
+    expect(clean).toContain("<h2>Heading 2</h2>");
+    expect(clean).toContain("<blockquote>Quoted line</blockquote>");
+    expect(clean).toContain("<pre>const x = 1;</pre>");
+    expect(clean).toContain("<s>Strikethrough</s>");
+    expect(clean).toContain("font-size: 18px");
+    expect(clean).toContain("rgb(220, 38, 38)");
+    expect(clean).not.toContain("evil.test");
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("<svg");
+  });
 });
