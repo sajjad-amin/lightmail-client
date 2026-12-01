@@ -1,0 +1,32 @@
+# Environment & local branding files
+.env
+.env.*
+!.env.example
+/logo.*
+/favicon.*
+
+# Private assistant notes & deployment memory
+.agent/
+
+# Runtime SQLite data
+data/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite*
+
+# Rust & Node build artifacts
+target/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.tsbuildinfo
+
+# Logs, backups & OS/IDE files
+*.log
+*.bak
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+*.swp

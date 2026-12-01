@@ -1,0 +1,227 @@
+import { describe, expect, it } from "vitest";
+import {
+  buildQuotedHtml,
+  buildReplyHeaders,
+  computeReplyRecipients,
+  dedupeSubjectPrefix,
+  filterVisibleThreadMessages,
+  hydrateCidImagesForEditor,
+  parseAddressString,
+  serializeEditorHtmlForJmap,
+} from "./composeHelpers";
+
+describe("dedupeSubjectPrefix", () => {
+  it("adds Re: or Fwd: only when not already present", () => {
+    expect(dedupeSubjectPrefix("Quarterly Report", "Re:")).toBe(
+      "Re: Quarterly Report"
+    );
+    expect(dedupeSubjectPrefix("Re: Quarterly Report", "Re:")).toBe(
+      "Re: Quarterly Report"
+    );
+    expect(dedupeSubjectPrefix("RE: Quarterly Report", "Re:")).toBe(
+      "RE: Quarterly Report"
+    );
+    expect(dedupeSubjectPrefix("Spec Doc", "Fwd:")).toBe("Fwd: Spec Doc");
+    expect(dedupeSubjectPrefix("Fwd: Spec Doc", "Fwd:")).toBe("Fwd: Spec Doc");
+    expect(dedupeSubjectPrefix("Fw: Spec Doc", "Fwd:")).toBe("Fw: Spec Doc");
+  });
+});
+
+describe("computeReplyRecipients", () => {
+  it("prefers replyTo over from for reply", () => {
+    const res = computeReplyRecipients(
+      {
+        from: [{ name: "NoReply", email: "noreply@example.com" }],
+        replyTo: [{ name: "Support", email: "support@example.com" }],
+        to: [{ name: "Me", email: "me@example.com" }],
+        cc: [{ name: "Other", email: "other@example.com" }],
+      },
+      ["me@example.com"],
+      "reply"
+    );
+
+    expect(res.to).toEqual([{ name: "Support", email: "support@example.com" }]);
+    expect(res.cc).toEqual([]);
+  });
+
+  it("excludes own addresses and deduplicates case-insensitively for replyAll", () => {
+    const res = computeReplyRecipients(
+      {
+        from: [{ name: "Alice", email: "alice@example.com" }],
+        replyTo: [],
+        to: [
+          { name: "Me", email: "ME@example.com" },
+          { name: "Bob", email: "bob@example.com" },
+        ],
+        cc: [
+          { name: "Bob Dup", email: "BOB@example.com" },
+          { name: "Alias", email: "alias@example.com" },
+          { name: "Carol", email: "carol@example.com" },
+          { name: "Alice Dup", email: "ALICE@example.com" },
+        ],
+      },
+      ["me@example.com", "alias@example.com"],
+      "replyAll"
+    );
+
+    expect(res.to).toEqual([{ name: "Alice", email: "alice@example.com" }]);
+    expect(res.cc).toEqual([
+      { name: "Bob", email: "bob@example.com" },
+      { name: "Carol", email: "carol@example.com" },
+    ]);
+  });
+});
+
+describe("buildReplyHeaders", () => {
+  it("strips angle brackets and appends messageId to references without duplicates", () => {
+    expect(
+      buildReplyHeaders({
+        messageId: ["<msg-2@example.com>"],
+        references: ["<msg-1@example.com>"],
+      })
+    ).toEqual({
+      inReplyTo: ["msg-2@example.com"],
+      references: ["msg-1@example.com", "msg-2@example.com"],
+    });
+
+    expect(
+      buildReplyHeaders({
+        messageId: ["msg-2@example.com"],
+        references: ["msg-1@example.com", "<msg-2@example.com>"],
+      })
+    ).toEqual({
+      inReplyTo: ["msg-2@example.com"],
+      references: ["msg-1@example.com", "msg-2@example.com"],
+    });
+  });
+});
+
+describe("parseAddressString", () => {
+  it("parses both Name <email> and bare email", () => {
+    expect(parseAddressString("Alice <alice@example.com>")).toEqual({
+      name: "Alice",
+      email: "alice@example.com",
+    });
+    expect(parseAddressString("bob@example.com")).toEqual({
+      name: null,
+      email: "bob@example.com",
+    });
+  });
+});
+
+describe("serializeEditorHtmlForJmap", () => {
+  it("rewrites data-cid images to cid: URLs, strips internal attributes, and prunes deleted images", () => {
+    const editorHtml =
+      '<p>See screenshot:</p><img src="/mail/api/u/0/blobs/b1?inline=1" data-cid="c1" data-blob-id="b1" alt="shot.png">';
+    const known = [
+      {
+        blobId: "b1",
+        name: "shot.png",
+        type: "image/png",
+        size: 100,
+        cid: "c1",
+        disposition: "inline" as const,
+      },
+      {
+        blobId: "b2",
+        name: "deleted.png",
+        type: "image/png",
+        size: 200,
+        cid: "c2",
+        disposition: "inline" as const,
+      },
+    ];
+
+    const res = serializeEditorHtmlForJmap(editorHtml, known);
+    expect(res.htmlBody).toContain('src="cid:c1"');
+    expect(res.htmlBody).not.toContain("/api/u/");
+    expect(res.htmlBody).not.toContain("data-cid");
+    expect(res.htmlBody).not.toContain("data-blob-id");
+    expect(res.activeInlineAttachments).toHaveLength(1);
+    expect(res.activeInlineAttachments[0].cid).toBe("c1");
+    expect(res.activeInlineAttachments[0].disposition).toBe("inline");
+  });
+});
+
+describe("hydrateCidImagesForEditor", () => {
+  it("hydrates cid: images to preview blob URLs with data-cid and data-blob-id", () => {
+    const raw = '<p>Hi</p><img src="cid:c1" alt="shot.png">';
+    const hydrated = hydrateCidImagesForEditor(
+      raw,
+      [
+        {
+          blobId: "b1",
+          name: "shot.png",
+          type: "image/png",
+          size: 100,
+          cid: "<c1>",
+          disposition: "inline",
+        },
+      ],
+      (p) => `/mail/api/u/0/blobs/${p.blobId}?inline=1`
+    );
+
+    expect(hydrated).toContain('src="/mail/api/u/0/blobs/b1?inline=1"');
+    expect(hydrated).toContain('data-cid="c1"');
+    expect(hydrated).toContain('data-blob-id="b1"');
+  });
+});
+
+describe("filterVisibleThreadMessages", () => {
+  it("hides activeDraftId, previousDraftId, and inline drafts while keeping normal messages", () => {
+    const msgs: Array<{ id: string; keywords: Record<string, boolean> }> = [
+      { id: "m1", keywords: { $seen: true } },
+      { id: "d1", keywords: { $draft: true, $seen: true } },
+      { id: "d2", keywords: { $draft: true, $seen: true } },
+      { id: "m2", keywords: { $seen: true } },
+    ];
+
+    expect(
+      filterVisibleThreadMessages(msgs, "d2", "d1", false).map((m) => m.id)
+    ).toEqual(["m1", "m2"]);
+
+    expect(
+      filterVisibleThreadMessages(msgs, null, null, false).map((m) => m.id)
+    ).toEqual(["m1", "d1", "d2", "m2"]);
+
+    expect(
+      filterVisibleThreadMessages(msgs, null, null, true).map((m) => m.id)
+    ).toEqual(["m1", "m2"]);
+  });
+});
+
+describe("buildQuotedHtml", () => {
+  it("uses Gmail-compatible collapsible quote markup", () => {
+    const html = buildQuotedHtml({
+      id: "m1",
+      blobId: "b1",
+      threadId: "t1",
+      mailboxIds: {},
+      keywords: {},
+      size: 10,
+      receivedAt: "2026-12-01T00:00:00Z",
+      sentAt: null,
+      messageId: [],
+      inReplyTo: [],
+      references: [],
+      from: [{ name: "Alice", email: "alice@example.com" }],
+      to: [],
+      cc: [],
+      replyTo: [],
+      subject: "Hi",
+      preview: "Body",
+      hasAttachment: false,
+      textBody: "Original text",
+      htmlBody: "<html><head><title>x</title></head><body><p>Original html</p></body></html>",
+      inlineParts: [],
+      attachments: [],
+    });
+
+    expect(html).toContain('<div class="gmail_quote">');
+    expect(html).toContain('<div dir="ltr" class="gmail_attr">');
+    expect(html).toContain('<blockquote class="gmail_quote"');
+    expect(html).toContain("<p>Original html</p>");
+    expect(html).not.toContain("<html>");
+    expect(html).not.toContain("<body>");
+  });
+});

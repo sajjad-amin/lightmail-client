@@ -1,0 +1,29 @@
+[Unit]
+Description=LightMailClient - Pure JMAP Webmail Service
+After=network-online.target stalwart.service
+Wants=network-online.target stalwart.service
+
+[Service]
+Type=simple
+User=lightmail
+Group=lightmail
+WorkingDirectory=/opt/lightmail
+EnvironmentFile=/opt/lightmail/.env
+ExecStart=/opt/lightmail/lightmail-client
+Restart=always
+RestartSec=3
+
+# Hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+ReadWritePaths=/opt/lightmail/data
+
+[Install]
+WantedBy=multi-user.target
