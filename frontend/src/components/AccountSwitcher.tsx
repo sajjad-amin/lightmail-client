@@ -26,6 +26,7 @@ import {
   logoutSlot,
   type SessionAccount,
 } from "@/lib/api";
+import { clearLastAccount, saveLastAccount } from "@/lib/preferences";
 
 interface AccountSwitcherProps {
   accounts: SessionAccount[];
@@ -101,6 +102,7 @@ export function AccountSwitcher({
     try {
       if (confirmLogout.type === "all") {
         await logoutAllAccounts();
+        clearLastAccount();
         queryClient.setQueryData(["accounts"], []);
         setConfirmLogout(null);
         navigate("/login");
@@ -112,12 +114,15 @@ export function AccountSwitcher({
       await queryClient.invalidateQueries({ queryKey: ["accounts"] });
       setConfirmLogout(null);
       if (res.remaining === 0) {
+        clearLastAccount();
         navigate("/login");
       } else if (slot === currentSlot) {
         const next = accounts.find((a) => a.slot_index !== slot);
         if (next) {
+          saveLastAccount({ slotIndex: next.slot_index, email: next.email });
           navigate(`/u/${next.slot_index}/#inbox`);
         } else {
+          clearLastAccount();
           navigate("/login");
         }
       }

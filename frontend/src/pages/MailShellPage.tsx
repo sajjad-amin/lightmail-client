@@ -38,6 +38,13 @@ import {
   parseHashRoute,
   saveFolderOrder,
 } from "@/lib/mailRoutes";
+import {
+  applyTheme,
+  loadTheme,
+  resolveDefaultAccountSlot,
+  saveLastAccount,
+  saveTheme,
+} from "@/lib/preferences";
 import { parseSearchQuery } from "@/lib/searchParser";
 
 interface MailShellPageProps {
@@ -54,9 +61,7 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
   const slotIndex = Number.parseInt(slot ?? "0", 10);
   const accountExists = accounts.some((a) => a.slot_index === slotIndex);
 
-  const [isDark, setIsDark] = useState(() =>
-    document.documentElement.classList.contains("dark")
-  );
+  const [isDark, setIsDark] = useState(() => loadTheme() === "dark");
   const [searchInput, setSearchInput] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [unreadOnly, setUnreadOnly] = useState(false);
@@ -94,8 +99,10 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
 
   const toggleTheme = () => {
     const next = !isDark;
+    const mode = next ? "dark" : "light";
     setIsDark(next);
-    document.documentElement.classList.toggle("dark", next);
+    applyTheme(mode);
+    saveTheme(mode);
   };
 
   useEffect(() => {
@@ -104,9 +111,19 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
       return;
     }
     if (!accountExists) {
-      navigate(`/u/${accounts[0].slot_index}/#inbox`, { replace: true });
+      const targetSlot =
+        resolveDefaultAccountSlot(accounts) ?? accounts[0].slot_index;
+      navigate(`/u/${targetSlot}/#inbox`, { replace: true });
+      return;
     }
-  }, [accounts, accountExists, navigate]);
+    const activeAcc = accounts.find((a) => a.slot_index === slotIndex);
+    if (activeAcc) {
+      saveLastAccount({
+        slotIndex: activeAcc.slot_index,
+        email: activeAcc.email,
+      });
+    }
+  }, [accounts, accountExists, slotIndex, navigate]);
 
   useJmapEvents(slotIndex, accountExists);
 

@@ -3,6 +3,7 @@ import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Loader2 } from "lucide-react";
 import { fetchAccounts, fetchPublicConfig } from "@/lib/api";
+import { resolveDefaultAccountSlot } from "@/lib/preferences";
 import { LoginPage } from "@/pages/LoginPage";
 import { MailShellPage } from "@/pages/MailShellPage";
 
@@ -63,8 +64,9 @@ function AppRoutes() {
   const config = configQuery.data;
   const accounts = accountsQuery.data ?? [];
   const basename = config.base_path || "/";
+  const defaultSlot = resolveDefaultAccountSlot(accounts);
   const defaultTarget =
-    accounts.length > 0 ? `/u/${accounts[0].slot_index}/#inbox` : "/login";
+    defaultSlot !== null ? `/u/${defaultSlot}/#inbox` : "/login";
 
   return (
     <BrowserRouter basename={basename}>
