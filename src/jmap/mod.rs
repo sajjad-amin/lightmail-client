@@ -220,9 +220,21 @@ pub(super) fn extract_jmap_set_error(result_obj: &Value, key: &str) -> Option<St
         .get("description")
         .and_then(|v| v.as_str())
         .unwrap_or("");
-    if desc.is_empty() {
-        Some(err_type.to_string())
-    } else {
-        Some(format!("{err_type}: {desc}"))
+    let props = err_obj
+        .get("properties")
+        .and_then(|v| v.as_array())
+        .map(|arr| {
+            arr.iter()
+                .filter_map(|p| p.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        })
+        .filter(|s| !s.is_empty());
+
+    match (desc.is_empty(), props) {
+        (true, Some(p)) => Some(format!("{err_type} [{p}]")),
+        (true, None) => Some(err_type.to_string()),
+        (false, Some(p)) => Some(format!("{err_type} [{p}]: {desc}")),
+        (false, None) => Some(format!("{err_type}: {desc}")),
     }
 }

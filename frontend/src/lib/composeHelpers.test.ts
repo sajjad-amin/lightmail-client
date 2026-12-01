@@ -217,12 +217,59 @@ describe("buildQuotedHtml", () => {
       attachments: [],
     });
 
-    expect(html).toContain('<div class="gmail_quote">');
+    expect(html).toContain('<div class="gmail_quote gmail_quote_container">');
     expect(html).toContain('<div dir="ltr" class="gmail_attr">');
     expect(html).toContain('<blockquote class="gmail_quote"');
     expect(html).toContain("<p>Original html</p>");
     expect(html).not.toContain("<html>");
     expect(html).not.toContain("<body>");
+  });
+
+  it("emits Gmail-collapsible reply htmlBody while stripping XSS inside quoted HTML", async () => {
+    const {
+      buildOutgoingReplyHtml,
+      buildQuotedHtml,
+      sanitizeComposerHtml,
+    } = await import("./composeHelpers");
+
+    const quoteHtml = buildQuotedHtml({
+      id: "m-xss",
+      blobId: "b-xss",
+      threadId: "t1",
+      mailboxIds: {},
+      keywords: {},
+      size: 10,
+      receivedAt: "2026-12-01T08:16:00Z",
+      sentAt: null,
+      messageId: [],
+      inReplyTo: [],
+      references: [],
+      from: [{ name: "Alice", email: "alice@example.com" }],
+      to: [],
+      cc: [],
+      replyTo: [],
+      subject: "Hi",
+      preview: "Body",
+      hasAttachment: false,
+      textBody: null,
+      htmlBody:
+        '<p>Hello</p><script>alert(1)</script><svg onload="alert(2)"></svg><img src="x" onerror="alert(3)" />',
+      inlineParts: [],
+      attachments: [],
+    });
+
+    const cleanReply = sanitizeComposerHtml("<p>My reply</p>", false);
+    const cleanQuote = sanitizeComposerHtml(quoteHtml, false);
+    const finalHtml = buildOutgoingReplyHtml(cleanReply, cleanQuote);
+
+    expect(finalHtml).toContain('<div dir="ltr"><p>My reply</p></div>');
+    expect(finalHtml).toContain('<div class="gmail_quote gmail_quote_container">');
+    expect(finalHtml).toContain('<div dir="ltr" class="gmail_attr">');
+    expect(finalHtml).toContain('<blockquote class="gmail_quote"');
+    expect(finalHtml).toContain('mailto:alice@example.com');
+    expect(finalHtml).not.toContain("<script");
+    expect(finalHtml).not.toContain("<svg");
+    expect(finalHtml).not.toContain("onerror");
   });
 
   it("strips dangerous XSS payloads in quoted HTML and composer sanitizer", async () => {
@@ -247,5 +294,54 @@ describe("buildQuotedHtml", () => {
     expect(clean).not.toContain("onerror");
     expect(clean).not.toContain("javascript:");
     expect(clean).toContain('data-cid="img1@inline"');
+  });
+
+  it("preserves pasted inline cid: images across serializeEditorHtmlForJmap and sanitizeComposerHtml", async () => {
+    const { sanitizeComposerHtml, serializeEditorHtmlForJmap } = await import(
+      "./composeHelpers"
+    );
+    const editorHtml =
+      '<p>Screenshot:</p><img src="/mail/api/u/0/blobs/b-png?inline=1" data-cid="img_123@inline" data-blob-id="b-png" alt="image.png" />';
+    const inlineAtts = [
+      {
+        blobId: "b-png",
+        name: "image.png",
+        type: "image/png",
+        size: 1024,
+        cid: "img_123@inline",
+        disposition: "inline" as const,
+      },
+    ];
+
+    const { htmlBody, activeInlineAttachments } = serializeEditorHtmlForJmap(
+      editorHtml,
+      inlineAtts
+    );
+    const sanitized = sanitizeComposerHtml(htmlBody, false);
+
+    expect(activeInlineAttachments).toHaveLength(1);
+    expect(activeInlineAttachments[0].cid).toBe("img_123@inline");
+    expect(sanitized).toContain('src="cid:img_123@inline"');
+    expect(sanitized).not.toContain("data-cid=");
+  });
+
+  it("replies to original recipients when latest message in thread was sent by self", async () => {
+    const { computeReplyRecipients } = await import("./composeHelpers");
+    const msg = {
+      from: [{ name: "Me", email: "me@example.com" }],
+      to: [{ name: "External", email: "external@example.org" }],
+      cc: [{ name: "Other", email: "other@example.org" }],
+      replyTo: [],
+    };
+
+    const reply = computeReplyRecipients(msg, ["me@example.com"], "reply");
+    expect(reply.to).toEqual([{ name: "External", email: "external@example.org" }]);
+    expect(reply.cc).toEqual([]);
+
+    const replyAll = computeReplyRecipients(msg, ["me@example.com"], "replyAll");
+    expect(replyAll.to).toEqual([
+      { name: "External", email: "external@example.org" },
+    ]);
+    expect(replyAll.cc).toEqual([{ name: "Other", email: "other@example.org" }]);
   });
 });

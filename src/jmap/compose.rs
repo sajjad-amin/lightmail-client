@@ -507,6 +507,7 @@ impl JmapClient {
                     {
                         created_email_id = Some(id.to_string());
                     } else if let Some(err_desc) = extract_jmap_set_error(result_obj, "new_msg") {
+                        tracing::warn!(detail = %err_desc, "JMAP Email/set notCreated on send");
                         return Err(AppError::BadRequest(format!(
                             "Failed to create message: {err_desc}"
                         )));
@@ -521,6 +522,7 @@ impl JmapClient {
                     {
                         created_sub_id = Some(id.to_string());
                     } else if let Some(err_desc) = extract_jmap_set_error(result_obj, "sub0") {
+                        tracing::warn!(detail = %err_desc, "JMAP EmailSubmission/set notCreated on send");
                         return Err(AppError::BadRequest(format!(
                             "Mail submission rejected: {err_desc}"
                         )));
@@ -532,6 +534,7 @@ impl JmapClient {
                         .and_then(|v| v.as_str())
                         .or_else(|| result_obj.get("type").and_then(|v| v.as_str()))
                         .unwrap_or("JMAP submission error");
+                    tracing::warn!(detail = %desc, "JMAP method error on send");
                     return Err(AppError::BadRequest(desc.to_string()));
                 }
                 _ => {}

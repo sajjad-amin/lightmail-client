@@ -21,6 +21,7 @@ import {
   type IdentityItem,
 } from "@/lib/api";
 import {
+  buildOutgoingReplyHtml,
   sanitizeComposerHtml,
   serializeEditorHtmlForJmap,
 } from "@/lib/composeHelpers";
@@ -121,6 +122,9 @@ export function ComposerForm({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
   const isMountedRef = useRef(true);
+  const sendingRef = useRef(false);
+  const draftTimerRef = useRef<number | null>(null);
+  const draftSeqRef = useRef(0);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -155,13 +159,42 @@ export function ComposerForm({
     const quoteHtml = initial.quotedHtml
       ? quoteRef.current?.innerHTML ?? initial.quotedHtml
       : "";
-    const combinedHtml = quoteHtml ? `${mainHtml}<br>${quoteHtml}` : mainHtml;
-    const { htmlBody: cidHtml, activeInlineAttachments } =
-      serializeEditorHtmlForJmap(combinedHtml, inlineAttachmentsRef.current);
-    const sanitizedHtml = sanitizeComposerHtml(cidHtml, false);
+    const quoteText = initial.quotedHtml
+      ? quoteRef.current?.innerText ?? ""
+      : "";
+
+    const { htmlBody: cidMainHtml, activeInlineAttachments: mainInline } =
+      serializeEditorHtmlForJmap(mainHtml, inlineAttachmentsRef.current);
+    const sanitizedMain = sanitizeComposerHtml(cidMainHtml, false);
+
+    let finalHtml = sanitizedMain;
+    let activeInlineAttachments = mainInline;
+
+    if (quoteHtml) {
+      const { htmlBody: cidQuoteHtml, activeInlineAttachments: quoteInline } =
+        serializeEditorHtmlForJmap(quoteHtml, inlineAttachmentsRef.current);
+      const sanitizedQuote = sanitizeComposerHtml(cidQuoteHtml, false);
+      finalHtml = buildOutgoingReplyHtml(sanitizedMain, sanitizedQuote);
+
+      const seenCids = new Set(mainInline.map((a) => a.cid));
+      activeInlineAttachments = [
+        ...mainInline,
+        ...quoteInline.filter((a) => !seenCids.has(a.cid)),
+      ];
+    }
+
+    const quotedPlain = quoteText.trim()
+      ? `\n\n${quoteText
+          .trim()
+          .split(/\r?\n/)
+          .map((line) => `> ${line}`)
+          .join("\n")}`
+      : "";
+    const combinedText = `${mainText.trim()}${quotedPlain}`.trim();
+
     return {
-      htmlBody: sanitizedHtml,
-      textBody: mainText.trim() ? mainText : undefined,
+      htmlBody: finalHtml,
+      textBody: combinedText || undefined,
       activeInlineAttachments,
     };
   }, [initial.quotedHtml]);
@@ -180,8 +213,10 @@ export function ComposerForm({
 
   // Debounced auto-save draft (~2.5s)
   useEffect(() => {
-    if (!dirty || sending) return;
+    if (!dirty || sending || sendingRef.current) return;
+    const seq = ++draftSeqRef.current;
     const timer = window.setTimeout(async () => {
+      if (sendingRef.current || seq !== draftSeqRef.current) return;
       setDraftStatus("saving");
       try {
         const { htmlBody, textBody, activeInlineAttachments } =
@@ -200,7 +235,7 @@ export function ComposerForm({
           references: initial.references,
           attachments: [...attachments, ...activeInlineAttachments],
         });
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || sendingRef.current || seq !== draftSeqRef.current) return;
         const prevDraftId = draftId;
         setDraftId(res.draftId);
         setDirty(false);
@@ -208,12 +243,18 @@ export function ComposerForm({
         onDraftIdChange?.(res.draftId, prevDraftId);
         onDraftSaved?.(res.draftId);
       } catch {
-        if (!isMountedRef.current) return;
+        if (!isMountedRef.current || sendingRef.current) return;
         setDraftStatus("error");
       }
     }, 2500);
+    draftTimerRef.current = timer;
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      window.clearTimeout(timer);
+      if (draftTimerRef.current === timer) {
+        draftTimerRef.current = null;
+      }
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [dirty, to, cc, bcc, subject, attachments, identityId, sending]);
 
@@ -360,14 +401,23 @@ export function ComposerForm({
   };
 
   const handleEditorPaste = (e: React.ClipboardEvent<HTMLDivElement>) => {
-    const items = e.clipboardData?.items;
-    if (!items) return;
     const imageFiles: File[] = [];
-    for (let i = 0; i < items.length; i++) {
-      const item = items[i];
-      if (item.kind === "file" && INLINE_RASTER_TYPES.has(item.type.toLowerCase())) {
-        const f = item.getAsFile();
-        if (f) imageFiles.push(f);
+    const items = e.clipboardData?.items;
+    if (items) {
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        if (item.kind === "file" && item.type.toLowerCase().startsWith("image/")) {
+          const f = item.getAsFile();
+          if (f) imageFiles.push(f);
+        }
+      }
+    }
+    if (imageFiles.length === 0 && e.clipboardData?.files?.length) {
+      for (let i = 0; i < e.clipboardData.files.length; i++) {
+        const f = e.clipboardData.files[i];
+        if (f.type.toLowerCase().startsWith("image/")) {
+          imageFiles.push(f);
+        }
       }
     }
     if (imageFiles.length > 0) {
@@ -379,7 +429,11 @@ export function ComposerForm({
   };
 
   const handleSend = async () => {
-    if (sending || uploading.length > 0 || uploadingInlineCount > 0) return;
+    if (sending || sendingRef.current) return;
+    if (uploading.length > 0 || uploadingInlineCount > 0) {
+      setErrorMsg("Please wait for uploads to finish before sending.");
+      return;
+    }
     if (to.length === 0 && cc.length === 0 && bcc.length === 0) {
       setErrorMsg("Please add at least one recipient.");
       return;
@@ -389,6 +443,13 @@ export function ComposerForm({
       return;
     }
 
+    // Cancel any pending or in-flight auto-save draft before sending
+    draftSeqRef.current++;
+    if (draftTimerRef.current !== null) {
+      window.clearTimeout(draftTimerRef.current);
+      draftTimerRef.current = null;
+    }
+    sendingRef.current = true;
     setSending(true);
     setErrorMsg(null);
     try {
@@ -410,6 +471,7 @@ export function ComposerForm({
       });
       onSent();
     } catch (err) {
+      sendingRef.current = false;
       const msg =
         err instanceof ApiError ? err.message : "Failed to send message.";
       setErrorMsg(msg);

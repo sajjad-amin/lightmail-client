@@ -99,22 +99,31 @@ export function computeReplyRecipients(
   ownEmails: string[],
   mode: "reply" | "replyAll"
 ): { to: EmailAddress[]; cc: EmailAddress[] } {
+  const ownSet = new Set(
+    ownEmails.map((e) => e.trim().toLowerCase()).filter(Boolean)
+  );
   const primaryReplyTarget =
     msg.replyTo.length > 0 ? msg.replyTo : msg.from;
 
   if (mode === "reply") {
+    let to = dedupeAddresses(primaryReplyTarget, ownSet);
+    if (to.length === 0) {
+      to = dedupeAddresses(msg.to, ownSet);
+    }
+    if (to.length === 0) {
+      to = dedupeAddresses(primaryReplyTarget, new Set());
+    }
     return {
-      to: dedupeAddresses(primaryReplyTarget, new Set()),
+      to,
       cc: [],
     };
   }
 
-  const ownSet = new Set(
-    ownEmails.map((e) => e.trim().toLowerCase()).filter(Boolean)
-  );
-
   // For Reply All, To gets replyTo || from (unless all of them are us, in which case fall back)
   let to = dedupeAddresses(primaryReplyTarget, ownSet);
+  if (to.length === 0) {
+    to = dedupeAddresses(msg.to, ownSet);
+  }
   if (to.length === 0) {
     to = dedupeAddresses(primaryReplyTarget, new Set());
   }
@@ -173,18 +182,65 @@ function extractCleanQuotedBody(msg: ThreadMessage): string {
   return `<div>${escapeHtml(text).replace(/\n/g, "<br>\n")}</div>`;
 }
 
+function formatGmailAttributionDate(isoDate: string): string {
+  const d = new Date(isoDate);
+  if (Number.isNaN(d.getTime())) return isoDate;
+  const datePart = new Intl.DateTimeFormat("en-US", {
+    weekday: "short",
+    month: "short",
+    day: "numeric",
+    year: "numeric",
+  }).format(d);
+  const timePart = new Intl.DateTimeFormat("en-US", {
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(d);
+  return `${datePart} at ${timePart}`;
+}
+
+function formatGmailAttrSender(addrs: EmailAddress[]): string {
+  const formatted = addrs
+    .map((addr) => {
+      const email = addr.email?.trim();
+      const name = addr.name?.trim();
+      if (name && email) {
+        const safeEmail = escapeHtml(email);
+        return `${escapeHtml(name)} &lt;<a href="mailto:${safeEmail}">${safeEmail}</a>&gt;`;
+      }
+      if (email) {
+        const safeEmail = escapeHtml(email);
+        return `&lt;<a href="mailto:${safeEmail}">${safeEmail}</a>&gt;`;
+      }
+      return name ? escapeHtml(name) : "";
+    })
+    .filter(Boolean);
+  return formatted.length > 0 ? formatted.join(", ") : "Unknown";
+}
+
 export function buildQuotedHtml(msg: ThreadMessage): string {
-  const sender = msg.from.map(formatAddrText).filter(Boolean).join(", ") || "Unknown";
-  const dateStr = new Date(msg.receivedAt).toLocaleString();
+  const senderHtml = formatGmailAttrSender(msg.from);
+  const dateStr = formatGmailAttributionDate(msg.receivedAt);
   const body = extractCleanQuotedBody(msg);
 
   return (
-    `<br><div class="gmail_quote">` +
-    `<div dir="ltr" class="gmail_attr">On ${escapeHtml(dateStr)}, ${escapeHtml(sender)} wrote:<br></div>` +
+    `<br><div class="gmail_quote gmail_quote_container">` +
+    `<div dir="ltr" class="gmail_attr">On ${escapeHtml(dateStr)}, ${senderHtml} wrote:<br></div>` +
     `<blockquote class="gmail_quote" style="margin:0px 0px 0px 0.8ex;border-left:1px solid rgb(204,204,204);padding-left:1ex">` +
     body +
     `</blockquote></div>`
   );
+}
+
+export function buildOutgoingReplyHtml(
+  sanitizedReplyHtml: string,
+  sanitizedQuoteHtml?: string
+): string {
+  const replyBlock = `<div dir="ltr">${sanitizedReplyHtml}</div>`;
+  if (!sanitizedQuoteHtml?.trim()) {
+    return replyBlock;
+  }
+  return `${replyBlock}${sanitizedQuoteHtml}`;
 }
 
 export function buildForwardedHtml(msg: ThreadMessage): string {
