@@ -18,7 +18,7 @@ interface SanitizedResult {
   blockedImages: number;
 }
 
-function sanitizeEmailHtml(
+export function sanitizeEmailHtml(
   rawHtml: string,
   slot: number,
   inlineParts: AttachmentPart[],
@@ -46,8 +46,18 @@ function sanitizeEmailHtml(
       "meta",
       "base",
       "link",
+      "svg",
+      "math",
     ],
-    FORBID_ATTR: ["onerror", "onload", "onclick", "onmouseover", "onfocus", "onblur"],
+    FORBID_ATTR: [
+      "onerror",
+      "onload",
+      "onclick",
+      "onmouseover",
+      "onfocus",
+      "onblur",
+      "formaction",
+    ],
     ALLOW_DATA_ATTR: false,
     WHOLE_DOCUMENT: false,
   });
@@ -101,10 +111,22 @@ function sanitizeEmailHtml(
     }
     const withBg = Array.from(doc.querySelectorAll("[background]"));
     for (const el of withBg) {
-      const val = el.getAttribute("background") || "";
-      if (/^https?:\/\//i.test(val)) {
+      const val = (el.getAttribute("background") || "").trim();
+      if (/^https?:\/\//i.test(val) || val.startsWith("//")) {
         blockedImages++;
         el.removeAttribute("background");
+      }
+    }
+    const mediaEls = Array.from(
+      doc.querySelectorAll("video, audio, source, track")
+    );
+    for (const el of mediaEls) {
+      for (const attr of ["src", "poster"]) {
+        const val = (el.getAttribute(attr) || "").trim();
+        if (/^https?:\/\//i.test(val) || val.startsWith("//")) {
+          blockedImages++;
+          el.removeAttribute(attr);
+        }
       }
     }
     const withStyle = Array.from(doc.querySelectorAll("[style]"));
@@ -154,7 +176,7 @@ function buildSrcDoc(bodyHtml: string, textScale = 1): string {
 <html>
 <head>
 <meta charset="utf-8" />
-<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none';" />
+<meta http-equiv="Content-Security-Policy" content="script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none';" />
 <style>
   :root { color-scheme: light; }
   html, body {

@@ -1,9 +1,48 @@
+import DOMPurify from "dompurify";
 import type {
   AttachmentPart,
   ComposeAttachment,
   EmailAddress,
   ThreadMessage,
 } from "@/lib/api";
+
+const COMPOSER_FORBID_TAGS = [
+  "script",
+  "object",
+  "embed",
+  "form",
+  "iframe",
+  "frame",
+  "frameset",
+  "meta",
+  "base",
+  "link",
+  "svg",
+  "math",
+  "style",
+];
+
+const COMPOSER_FORBID_ATTR = [
+  "onerror",
+  "onload",
+  "onclick",
+  "onmouseover",
+  "onfocus",
+  "onblur",
+  "formaction",
+];
+
+export function sanitizeComposerHtml(
+  rawHtml: string,
+  allowDataCid = false
+): string {
+  return DOMPurify.sanitize(rawHtml || "", {
+    FORBID_TAGS: COMPOSER_FORBID_TAGS,
+    FORBID_ATTR: COMPOSER_FORBID_ATTR,
+    ALLOW_DATA_ATTR: false,
+    ADD_ATTR: allowDataCid ? ["data-cid", "data-blob-id", "dir"] : ["dir"],
+  });
+}
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -126,8 +165,9 @@ function formatAddrText(addr: EmailAddress): string {
 function extractCleanQuotedBody(msg: ThreadMessage): string {
   const rawHtml = msg.htmlBody?.trim();
   if (rawHtml) {
-    const doc = new DOMParser().parseFromString(rawHtml, "text/html");
-    return doc.body.innerHTML || rawHtml;
+    const sanitized = sanitizeComposerHtml(rawHtml, true);
+    const doc = new DOMParser().parseFromString(sanitized, "text/html");
+    return doc.body.innerHTML || sanitized;
   }
   const text = msg.textBody || msg.preview || "";
   return `<div>${escapeHtml(text).replace(/\n/g, "<br>\n")}</div>`;

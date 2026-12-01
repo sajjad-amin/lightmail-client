@@ -107,6 +107,7 @@ pub async fn get_raw_message(
     let is_download = query.download.as_deref() == Some("1");
     let safe_subject: String = subject
         .chars()
+        .take(120)
         .map(|c| {
             if c.is_control() || matches!(c, '"' | '\\' | '/' | ';') {
                 '_'
@@ -142,6 +143,10 @@ pub async fn get_raw_message(
                 format!("attachment; filename=\"{eml_name}\""),
             )
             .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+            .header(
+                header::CONTENT_SECURITY_POLICY,
+                "default-src 'none'; sandbox",
+            )
             .body(body)
             .map_err(|e| AppError::Internal(format!("failed to stream raw eml: {e}")));
     }
@@ -171,6 +176,10 @@ pub async fn get_raw_message(
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
         .header(header::X_CONTENT_TYPE_OPTIONS, "nosniff")
+        .header(
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        )
         .body(Body::from(text))
         .map_err(|e| AppError::Internal(format!("failed to build raw preview: {e}")))
 }

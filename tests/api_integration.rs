@@ -565,4 +565,81 @@ async fn local_branding_assets_and_html_title_favicon_injection_work() {
         .to_string();
     assert!(html.contains("<title>Acme &lt;Mail&gt;</title>"));
     assert!(html.contains("<link rel=\"icon\" href=\"/mail/branding/favicon\" />"));
+    assert!(!html.contains("./favicon.svg"));
+}
+
+#[tokio::test]
+async fn default_favicon_svg_is_served_and_linked_when_unset() {
+    let (state, _dir) = test_state("http://127.0.0.1:1").await;
+    let app = build_router(state);
+
+    let index_resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/mail/")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(index_resp.status(), StatusCode::OK);
+    let html = String::from_utf8_lossy(&index_resp.into_body().collect().await.unwrap().to_bytes())
+        .to_string();
+    assert!(html.contains("<link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />"));
+
+    let svg_resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/mail/favicon.svg")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(svg_resp.status(), StatusCode::OK);
+    let ct = svg_resp
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(
+        ct.contains("image/svg+xml"),
+        "expected image/svg+xml, got {ct}"
+    );
+}
+
+#[tokio::test]
+async fn svg_branding_asset_sets_sandbox_csp_and_nosniff() {
+    use lightmail_client::config::BrandingSource;
+
+    let (mut state, dir) = test_state("http://127.0.0.1:1").await;
+    let svg_path = dir.path().join("logo.svg");
+    std::fs::write(&svg_path, b"<svg><script>alert(1)</script></svg>").unwrap();
+    state.config.app_logo = Some(BrandingSource::LocalFile(svg_path));
+
+    let app = build_router(state);
+    let resp = app
+        .oneshot(
+            Request::builder()
+                .uri("/mail/branding/logo")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(resp.status(), StatusCode::OK);
+    assert_eq!(
+        resp.headers().get(header::CONTENT_TYPE).unwrap(),
+        "image/svg+xml"
+    );
+    assert_eq!(
+        resp.headers().get(header::CONTENT_SECURITY_POLICY).unwrap(),
+        "default-src 'none'; sandbox"
+    );
+    assert_eq!(
+        resp.headers().get(header::X_CONTENT_TYPE_OPTIONS).unwrap(),
+        "nosniff"
+    );
 }

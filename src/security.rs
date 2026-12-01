@@ -16,6 +16,7 @@ use url::Url;
 
 const MAX_LOGIN_ATTEMPTS: usize = 10;
 const LOGIN_WINDOW: Duration = Duration::from_secs(15 * 60);
+const MAX_TRACKED_IPS: usize = 4096;
 
 #[derive(Clone, Default)]
 pub struct LoginRateLimiter {
@@ -40,6 +41,16 @@ impl LoginRateLimiter {
                 times.retain(|&t| t > cutoff);
                 !times.is_empty()
             });
+        }
+
+        if map.len() >= MAX_TRACKED_IPS && !map.contains_key(client_ip) {
+            if let Some(oldest_ip) = map
+                .iter()
+                .min_by_key(|(_, times)| times.last().copied().unwrap_or(cutoff))
+                .map(|(ip, _)| ip.clone())
+            {
+                map.remove(&oldest_ip);
+            }
         }
 
         let entry = map.entry(client_ip.to_string()).or_default();
@@ -70,13 +81,8 @@ pub fn extract_client_ip(headers: &HeaderMap) -> String {
     }
 
     if let Some(xff) = headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()) {
-        if let Some(first) = xff
-            .split(',')
-            .next()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            return first.to_string();
+        if let Some(rightmost) = xff.rsplit(',').map(str::trim).find(|s| !s.is_empty()) {
+            return rightmost.to_string();
         }
     }
 
@@ -239,5 +245,27 @@ mod tests {
 
         // GET is always allowed
         assert!(is_csrf_allowed(&Method::GET, &cross_site));
+    }
+
+    #[test]
+    fn rate_limiter_caps_tracked_ips_and_uses_rightmost_xff() {
+        let limiter = LoginRateLimiter::new();
+        let start = Instant::now();
+        for i in 0..(MAX_TRACKED_IPS + 50) {
+            let ip = format!("198.51.100.{}", i);
+            assert!(limiter.check_and_record_at(&ip, start).is_ok());
+        }
+        let map = limiter.attempts.lock().unwrap();
+        assert!(map.len() <= MAX_TRACKED_IPS);
+
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            "x-forwarded-for",
+            HeaderValue::from_static("1.2.3.4, 198.51.100.99"),
+        );
+        assert_eq!(extract_client_ip(&headers), "198.51.100.99");
+
+        headers.insert("x-real-ip", HeaderValue::from_static("203.0.113.7"));
+        assert_eq!(extract_client_ip(&headers), "203.0.113.7");
     }
 }

@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState, type DragEvent, type KeyboardEvent } from "react";
-import DOMPurify from "dompurify";
 import {
   Loader2,
   Paperclip,
@@ -21,7 +20,10 @@ import {
   type EmailAddress,
   type IdentityItem,
 } from "@/lib/api";
-import { serializeEditorHtmlForJmap } from "@/lib/composeHelpers";
+import {
+  sanitizeComposerHtml,
+  serializeEditorHtmlForJmap,
+} from "@/lib/composeHelpers";
 import { cn, formatBytes } from "@/lib/utils";
 
 export interface ComposerInitialData {
@@ -130,9 +132,10 @@ export function ComposerForm({
   // Initialize editor HTML once on mount (preserving data-cid & data-blob-id for hydrated inline images)
   useEffect(() => {
     if (editorRef.current) {
-      editorRef.current.innerHTML = DOMPurify.sanitize(initial.htmlBody || "", {
-        ADD_ATTR: ["data-cid", "data-blob-id"],
-      });
+      editorRef.current.innerHTML = sanitizeComposerHtml(
+        initial.htmlBody || "",
+        true
+      );
     }
     if (!identityId && identities.length > 0) {
       setIdentityId(identities[0].id);
@@ -155,9 +158,7 @@ export function ComposerForm({
     const combinedHtml = quoteHtml ? `${mainHtml}<br>${quoteHtml}` : mainHtml;
     const { htmlBody: cidHtml, activeInlineAttachments } =
       serializeEditorHtmlForJmap(combinedHtml, inlineAttachmentsRef.current);
-    const sanitizedHtml = DOMPurify.sanitize(cidHtml, {
-      ADD_ATTR: ["dir"],
-    });
+    const sanitizedHtml = sanitizeComposerHtml(cidHtml, false);
     return {
       htmlBody: sanitizedHtml,
       textBody: mainText.trim() ? mainText : undefined,
@@ -629,9 +630,7 @@ export function ComposerForm({
                 !showQuote && "hidden"
               )}
               dangerouslySetInnerHTML={{
-                __html: DOMPurify.sanitize(initial.quotedHtml, {
-                  ADD_ATTR: ["data-cid", "data-blob-id"],
-                }),
+                __html: sanitizeComposerHtml(initial.quotedHtml, true),
               }}
             />
           </div>

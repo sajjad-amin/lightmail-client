@@ -48,16 +48,23 @@ pub fn render_spa_index(raw_html: &str, branding: &SpaBranding) -> String {
             raw_html.to_string()
         };
 
-    let mut head_inject = format!("<head>\n    <base href=\"{base_href}\" />");
-    if let Some(fav) = branding.favicon_url.as_deref().filter(|s| !s.is_empty()) {
-        head_inject.push_str(&format!(
-            "\n    <link rel=\"icon\" href=\"{}\" />",
-            escape_html_attr(fav)
-        ));
-    }
-
+    let head_inject = format!("<head>\n    <base href=\"{base_href}\" />");
     if out.contains("<head>") {
         out = out.replacen("<head>", &head_inject, 1);
+    }
+
+    if let Some(fav) = branding.favicon_url.as_deref().filter(|s| !s.is_empty()) {
+        let custom_link = format!("<link rel=\"icon\" href=\"{}\" />", escape_html_attr(fav));
+        let default_link = "<link rel=\"icon\" type=\"image/svg+xml\" href=\"./favicon.svg\" />";
+        if out.contains(default_link) {
+            out = out.replacen(default_link, &custom_link, 1);
+        } else if out.contains("<head>") {
+            out = out.replacen(
+                &head_inject,
+                &format!("{head_inject}\n    {custom_link}"),
+                1,
+            );
+        }
     }
 
     out

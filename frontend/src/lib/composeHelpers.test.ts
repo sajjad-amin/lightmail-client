@@ -224,4 +224,28 @@ describe("buildQuotedHtml", () => {
     expect(html).not.toContain("<html>");
     expect(html).not.toContain("<body>");
   });
+
+  it("strips dangerous XSS payloads in quoted HTML and composer sanitizer", async () => {
+    const { sanitizeComposerHtml } = await import("./composeHelpers");
+    const dirty = [
+      '<script>alert(1)</script>',
+      '<svg onload="alert(2)"><animate onbegin="alert(3)"/></svg>',
+      '<iframe src="https://evil.example"></iframe>',
+      '<form action="https://evil.example"><button>Submit</button></form>',
+      '<style>body{background:url(https://evil.example/t.png)}</style>',
+      '<img src="x" onerror="alert(4)" />',
+      '<a href="javascript:alert(5)">click</a>',
+      '<img src="cid:img1@inline" data-cid="img1@inline" data-blob-id="b1" />',
+    ].join("");
+
+    const clean = sanitizeComposerHtml(dirty, true);
+    expect(clean).not.toContain("<script");
+    expect(clean).not.toContain("<svg");
+    expect(clean).not.toContain("<iframe");
+    expect(clean).not.toContain("<form");
+    expect(clean).not.toContain("<style");
+    expect(clean).not.toContain("onerror");
+    expect(clean).not.toContain("javascript:");
+    expect(clean).toContain('data-cid="img1@inline"');
+  });
 });
