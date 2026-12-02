@@ -1,9 +1,12 @@
 import {
   Archive,
+  ArchiveRestore,
   CheckSquare,
   Mail,
   MailOpen,
+  OctagonAlert,
   Paperclip,
+  ShieldCheck,
   Square,
   Star,
   Trash2,
@@ -17,9 +20,17 @@ interface ThreadRowProps {
   isSelected: boolean;
   isChecked: boolean;
   isTrashOrJunk: boolean;
+  isArchiveView: boolean;
+  isJunkView: boolean;
+  inboxMailboxId?: string;
   onSelect: () => void;
   onToggleCheck: (e: React.MouseEvent) => void;
-  onRunAction: (action: MailActionType, threadIds: string[]) => Promise<void>;
+  onRunAction: (
+    action: MailActionType,
+    threadIds: string[],
+    mailboxId?: string,
+    targetMailboxId?: string
+  ) => Promise<void>;
 }
 
 function formatParticipants(thread: ThreadSummary): string {
@@ -35,6 +46,9 @@ export function ThreadRow({
   isSelected,
   isChecked,
   isTrashOrJunk,
+  isArchiveView,
+  isJunkView,
+  inboxMailboxId,
   onSelect,
   onToggleCheck,
   onRunAction,
@@ -137,17 +151,59 @@ export function ThreadRow({
 
       {/* Quick hover actions */}
       <div className="hidden group-hover:flex items-center gap-0.5 absolute right-2 bottom-2 rounded-md border bg-background/95 px-1 py-0.5 shadow-xs">
-        <button
-          type="button"
-          title="Archive"
-          onClick={(e) => {
-            e.stopPropagation();
-            onRunAction("archive", [thread.threadId]);
-          }}
-          className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
-        >
-          <Archive className="h-3 w-3" />
-        </button>
+        {isJunkView && inboxMailboxId ? (
+          <button
+            type="button"
+            title="Report not spam"
+            aria-label="Report not spam"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRunAction("move", [thread.threadId], undefined, inboxMailboxId);
+            }}
+            className="rounded p-1 text-emerald-600 dark:text-emerald-400 hover:bg-accent cursor-pointer"
+          >
+            <ShieldCheck className="h-3 w-3" />
+          </button>
+        ) : isArchiveView && inboxMailboxId ? (
+          <button
+            type="button"
+            title="Unarchive (Move to Inbox)"
+            aria-label="Unarchive (Move to Inbox)"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRunAction("move", [thread.threadId], undefined, inboxMailboxId);
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <ArchiveRestore className="h-3 w-3" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            title="Archive"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRunAction("archive", [thread.threadId]);
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-accent hover:text-foreground cursor-pointer"
+          >
+            <Archive className="h-3 w-3" />
+          </button>
+        )}
+        {!isTrashOrJunk && (
+          <button
+            type="button"
+            title="Report spam"
+            aria-label="Report spam"
+            onClick={(e) => {
+              e.stopPropagation();
+              onRunAction("spam", [thread.threadId]);
+            }}
+            className="rounded p-1 text-muted-foreground hover:bg-amber-500/15 hover:text-amber-600 dark:hover:text-amber-400 cursor-pointer"
+          >
+            <OctagonAlert className="h-3 w-3" />
+          </button>
+        )}
         <button
           type="button"
           title={isUnread ? "Mark read" : "Mark unread"}

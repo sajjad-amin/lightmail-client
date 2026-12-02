@@ -11,6 +11,7 @@ interface EmailBodyFrameProps {
   htmlBody: string | null;
   textBody: string | null;
   inlineParts: AttachmentPart[];
+  iframeRef?: React.RefObject<HTMLIFrameElement | null>;
 }
 
 interface SanitizedResult {
@@ -246,6 +247,7 @@ export function EmailBodyFrame({
   htmlBody,
   textBody,
   inlineParts,
+  iframeRef: externalIframeRef,
 }: EmailBodyFrameProps) {
   const [showRemoteImages, setShowRemoteImages] = useState(false);
   const [showQuoted, setShowQuoted] = useState(false);
@@ -254,7 +256,8 @@ export function EmailBodyFrame({
     const p = loadDisplayPrefs();
     return p.mode === "text" ? p.scale / 100 : 1;
   });
-  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const internalIframeRef = useRef<HTMLIFrameElement | null>(null);
+  const iframeRef = externalIframeRef ?? internalIframeRef;
   const resizeObserverRef = useRef<ResizeObserver | null>(null);
 
   useEffect(() => {

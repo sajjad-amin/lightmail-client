@@ -1,11 +1,14 @@
 import { useState, type RefObject } from "react";
 import {
   Archive,
+  ArchiveRestore,
   CheckSquare,
   Mail,
   MailOpen,
+  OctagonAlert,
   RefreshCw,
   Search,
+  ShieldCheck,
   Square,
   Trash2,
   X,
@@ -20,6 +23,12 @@ import type {
   MailboxItem,
   ThreadSummary,
 } from "@/lib/api";
+import {
+  findInboxMailbox,
+  isArchiveMailbox,
+  isJunkMailbox,
+  isTrashMailbox,
+} from "@/lib/mailActions";
 import {
   formatSearchQuery,
   parseSearchQuery,
@@ -84,8 +93,10 @@ export function ThreadListPane({
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [confirmEmpty, setConfirmEmpty] = useState(false);
 
-  const isTrashOrJunk =
-    activeMailbox?.role === "trash" || activeMailbox?.role === "junk";
+  const isJunkView = isJunkMailbox(activeMailbox);
+  const isTrashOrJunk = isTrashMailbox(activeMailbox) || isJunkView;
+  const isArchiveView = isArchiveMailbox(activeMailbox);
+  const inboxMailbox = findInboxMailbox(mailboxes);
 
   const toggleSelect = (e: React.MouseEvent, threadId: string) => {
     e.stopPropagation();
@@ -337,15 +348,62 @@ export function ThreadListPane({
             <span className="font-medium">{selectedIds.size} selected</span>
           </div>
           <div className="flex items-center gap-1">
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7"
-              title="Archive"
-              onClick={() => runBulk("archive")}
-            >
-              <Archive className="h-3.5 w-3.5" />
-            </Button>
+            {isJunkView && inboxMailbox ? (
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-7 px-2 text-xs text-emerald-600 dark:text-emerald-400"
+                title="Report not spam"
+                aria-label="Not spam"
+                onClick={async () => {
+                  const ids = Array.from(selectedIds);
+                  if (ids.length === 0) return;
+                  await onRunAction("move", ids, undefined, inboxMailbox.id);
+                  setSelectedIds(new Set());
+                }}
+              >
+                <ShieldCheck className="h-3.5 w-3.5" />
+                <span>Not spam</span>
+              </Button>
+            ) : isArchiveView && inboxMailbox ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                title="Unarchive (Move to Inbox)"
+                aria-label="Unarchive (Move to Inbox)"
+                onClick={async () => {
+                  const ids = Array.from(selectedIds);
+                  if (ids.length === 0) return;
+                  await onRunAction("move", ids, undefined, inboxMailbox.id);
+                  setSelectedIds(new Set());
+                }}
+              >
+                <ArchiveRestore className="h-3.5 w-3.5" />
+              </Button>
+            ) : (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                title="Archive"
+                onClick={() => runBulk("archive")}
+              >
+                <Archive className="h-3.5 w-3.5" />
+              </Button>
+            )}
+            {!isTrashOrJunk && (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-7 w-7"
+                title="Report spam"
+                aria-label="Report spam"
+                onClick={() => runBulk("spam")}
+              >
+                <OctagonAlert className="h-3.5 w-3.5" />
+              </Button>
+            )}
             <Button
               variant="ghost"
               size="icon"
@@ -494,9 +552,12 @@ export function ThreadListPane({
               isSelected={thread.threadId === selectedThreadId}
               isChecked={selectedIds.has(thread.threadId)}
               isTrashOrJunk={isTrashOrJunk}
+              isArchiveView={isArchiveView}
+              isJunkView={isJunkView}
+              inboxMailboxId={inboxMailbox?.id}
               onSelect={() => onSelectThread(thread.threadId)}
               onToggleCheck={(e) => toggleSelect(e, thread.threadId)}
-              onRunAction={(action, ids) => onRunAction(action, ids)}
+              onRunAction={onRunAction}
             />
           ))
         )}

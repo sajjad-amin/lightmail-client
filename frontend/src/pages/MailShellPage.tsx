@@ -33,6 +33,10 @@ import {
 } from "@/lib/api";
 import { hydrateCidImagesForEditor } from "@/lib/composeHelpers";
 import {
+  findInboxMailbox,
+  isThreadArchivedContext,
+} from "@/lib/mailActions";
+import {
   loadFolderOrder,
   mailboxHashPrefix,
   parseHashRoute,
@@ -245,8 +249,13 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
 
   // Auto-mark unread non-draft messages as read when opened (with immediate optimistic cache update)
   const markedReadRef = useRef<Set<string>>(new Set());
+  const skipAutoReadThreadRef = useRef<string | null>(null);
+  useEffect(() => {
+    skipAutoReadThreadRef.current = null;
+  }, [threadId]);
   useEffect(() => {
     if (!threadDetailQuery.data || !threadId) return;
+    if (skipAutoReadThreadRef.current === threadId) return;
     const unreadEmailIds = threadDetailQuery.data.messages
       .filter((m) => !m.keywords["$seen"] && !m.keywords["$draft"])
       .map((m) => m.id);
@@ -427,6 +436,9 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
     targetMailboxId?: string
   ) => {
     setActionError(null);
+    if (action === "mark_unread" && threadId && threadIds.includes(threadId)) {
+      skipAutoReadThreadRef.current = threadId;
+    }
     try {
       await postAction(slotIndex, {
         action,
@@ -457,6 +469,53 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
       queryClient.invalidateQueries({ queryKey: ["accounts-unread"] }),
       threadId
         ? queryClient.invalidateQueries({ queryKey: ["thread", slotIndex, threadId] })
+        : Promise.resolve(),
+    ]);
+  };
+
+  const handleRunEmailAction = async (
+    action: MailActionType,
+    emailIds: string[],
+    targetMailboxId?: string
+  ) => {
+    setActionError(null);
+    if (action === "mark_unread" && threadId) {
+      skipAutoReadThreadRef.current = threadId;
+    }
+    try {
+      await postAction(slotIndex, {
+        action,
+        emailIds,
+        targetMailboxId,
+      });
+    } catch (err) {
+      setActionError(
+        err instanceof ApiError ? err.message : "Failed to complete action."
+      );
+      return;
+    }
+
+    const currentMessages = threadDetailQuery.data?.messages ?? [];
+    const remainingMessages = currentMessages.filter(
+      (m) => !emailIds.includes(m.id)
+    );
+    const removesFromThread =
+      action === "trash" ||
+      action === "delete_forever" ||
+      action === "spam" ||
+      action === "move";
+    if (threadId && removesFromThread && remainingMessages.length === 0) {
+      handleBackToList();
+    }
+
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ["mailboxes", slotIndex] }),
+      queryClient.invalidateQueries({ queryKey: ["threads", slotIndex] }),
+      queryClient.invalidateQueries({ queryKey: ["accounts-unread"] }),
+      threadId
+        ? queryClient.invalidateQueries({
+            queryKey: ["thread", slotIndex, threadId],
+          })
         : Promise.resolve(),
     ]);
   };
@@ -523,7 +582,18 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
       handleSelectThread(allThreads[prev].threadId);
     },
     onArchive: () => {
-      if (threadId) void handleRunAction("archive", [threadId]);
+      if (!threadId) return;
+      const inboxMb = findInboxMailbox(mailboxes);
+      const isArchived = isThreadArchivedContext(
+        activeMailbox,
+        threadDetailQuery.data?.mailboxIds ?? [],
+        mailboxes
+      );
+      if (isArchived && inboxMb) {
+        void handleRunAction("move", [threadId], undefined, inboxMb.id);
+      } else {
+        void handleRunAction("archive", [threadId]);
+      }
     },
     onTrash: () => {
       if (threadId) void handleRunAction("trash", [threadId]);
@@ -746,6 +816,7 @@ export function MailShellPage({ config, accounts }: MailShellPageProps) {
           inlineModeRequest={inlineModeRequest}
           onBack={handleBackToList}
           onRunAction={handleRunAction}
+          onRunEmailAction={handleRunEmailAction}
           onSentOrDraftChanged={invalidateMailQueries}
           onResumeDraft={openDraftInCompose}
         />

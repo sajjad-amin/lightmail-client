@@ -1,14 +1,18 @@
 import { useEffect, useState } from "react";
 import {
   Archive,
+  ArchiveRestore,
   ArrowLeft,
   FolderInput,
   Forward,
   Loader2,
   Mail,
   MailOpen,
+  OctagonAlert,
   Reply,
   ReplyAll,
+  ShieldAlert,
+  ShieldCheck,
   Star,
   Trash2,
   X,
@@ -41,6 +45,16 @@ import {
   filterVisibleThreadMessages,
   hydrateCidImagesForEditor,
 } from "@/lib/composeHelpers";
+import {
+  findInboxMailbox,
+  findJunkMailbox,
+  findTrashMailbox,
+  getMarkUnreadFromHereIds,
+  isMessageInMailbox,
+  isThreadArchivedContext,
+  isThreadJunkContext,
+  scopeThreadMessages,
+} from "@/lib/mailActions";
 import { cn } from "@/lib/utils";
 
 export type ReplyMode = "reply" | "replyAll" | "forward";
@@ -66,6 +80,11 @@ interface ConversationPaneProps {
     mailboxId?: string,
     targetMailboxId?: string
   ) => Promise<void>;
+  onRunEmailAction: (
+    action: MailActionType,
+    emailIds: string[],
+    targetMailboxId?: string
+  ) => Promise<void>;
   onSentOrDraftChanged: () => void;
   onResumeDraft: (msg: ThreadMessage) => void;
 }
@@ -86,6 +105,7 @@ export function ConversationPane({
   inlineModeRequest,
   onBack,
   onRunAction,
+  onRunEmailAction,
   onSentOrDraftChanged,
   onResumeDraft: _onResumeDraft,
 }: ConversationPaneProps) {
@@ -103,6 +123,7 @@ export function ConversationPane({
   const [rawMessage, setRawMessage] = useState<ThreadMessage | null>(null);
   const [previewAttachment, setPreviewAttachment] =
     useState<AttachmentPart | null>(null);
+  const [showHiddenScoped, setShowHiddenScoped] = useState(false);
 
   const openInlineDraftResume = (msg: ThreadMessage) => {
     const fromEmail = msg.from[0]?.email?.toLowerCase();
@@ -230,12 +251,13 @@ export function ConversationPane({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [inlineModeRequest?.nonce]);
 
-  // Clear inline composer when switching threads
+  // Clear inline composer & scoped toggle when switching threads or mailbox
   useEffect(() => {
     setInlineComposer(null);
     setActiveInlineDraftId(null);
     setPreviousInlineDraftId(null);
-  }, [threadId]);
+    setShowHiddenScoped(false);
+  }, [threadId, activeMailbox?.id]);
 
   // Reset expanded message set when switching threads: expand unread + latest
   useEffect(() => {
@@ -276,6 +298,14 @@ export function ConversationPane({
 
   const isTrashOrJunk =
     activeMailbox?.role === "trash" || activeMailbox?.role === "junk";
+  const isArchivedContext = isThreadArchivedContext(
+    activeMailbox,
+    detail.mailboxIds,
+    mailboxes
+  );
+  const inboxMailbox = findInboxMailbox(mailboxes);
+  const junkMailbox = findJunkMailbox(mailboxes);
+  const trashMailbox = findTrashMailbox(mailboxes);
   const isStarred = detail.messages.some((m) => m.keywords["$flagged"]);
   const mailboxMap = new Map(mailboxes.map((m) => [m.id, m.name]));
   const customFolderInThread =
@@ -288,6 +318,21 @@ export function ConversationPane({
     previousInlineDraftId,
     Boolean(inlineComposer)
   );
+  const isJunkContext = isThreadJunkContext(
+    activeMailbox,
+    visibleMessages,
+    mailboxes
+  );
+  const { primaryMessages, hiddenMessages, hiddenReason } =
+    scopeThreadMessages(visibleMessages, activeMailbox, mailboxes);
+  const junkMessagesInThread = visibleMessages.filter((m) =>
+    isMessageInMailbox(m, junkMailbox?.id)
+  );
+  const junkEmailIds = junkMessagesInThread.map((m) => m.id);
+  const nonTrashEmailIds = visibleMessages
+    .filter((m) => !isMessageInMailbox(m, trashMailbox?.id))
+    .map((m) => m.id);
+  const displayedMessages = showHiddenScoped ? visibleMessages : primaryMessages;
 
   const toggleExpand = (id: string) => {
     setExpandedIds((prev) => {
@@ -375,15 +420,67 @@ export function ConversationPane({
               )}
             />
           </Button>
-          <Button
-            variant="ghost"
-            size="icon"
-            className="h-8 w-8"
-            title="Archive"
-            onClick={() => onRunAction("archive", [detail.threadId])}
-          >
-            <Archive className="h-4 w-4" />
-          </Button>
+          {isJunkContext && inboxMailbox ? (
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 px-2.5 text-xs"
+              title="Not spam (Move to Inbox)"
+              aria-label="Not spam"
+              onClick={() =>
+                junkEmailIds.length > 0
+                  ? onRunEmailAction("move", junkEmailIds, inboxMailbox.id)
+                  : onRunAction(
+                      "move",
+                      [detail.threadId],
+                      undefined,
+                      inboxMailbox.id
+                    )
+              }
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">Not spam</span>
+            </Button>
+          ) : isArchivedContext && inboxMailbox ? (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title="Unarchive (Move to Inbox)"
+              aria-label="Unarchive (Move to Inbox)"
+              onClick={() =>
+                onRunAction("move", [detail.threadId], undefined, inboxMailbox.id)
+              }
+            >
+              <ArchiveRestore className="h-4 w-4" />
+            </Button>
+          ) : (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title="Archive"
+              onClick={() => onRunAction("archive", [detail.threadId])}
+            >
+              <Archive className="h-4 w-4" />
+            </Button>
+          )}
+          {!isTrashOrJunk && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-8 w-8"
+              title="Report spam"
+              aria-label="Report spam"
+              onClick={() =>
+                nonTrashEmailIds.length > 0
+                  ? onRunEmailAction("spam", nonTrashEmailIds)
+                  : onRunAction("spam", [detail.threadId])
+              }
+            >
+              <OctagonAlert className="h-4 w-4" />
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="icon"
@@ -430,19 +527,120 @@ export function ConversationPane({
 
       {/* Chronological Message Stack */}
       <div className="flex-1 overflow-y-auto p-4 space-y-3">
-        {visibleMessages.map((msg: ThreadMessage) => (
-          <MessageCard
-            key={msg.id}
-            slot={slot}
-            message={msg}
-            isExpanded={expandedIds.has(msg.id)}
-            showResumeDraft={Boolean(msg.keywords["$draft"] && !inlineComposer)}
-            onToggleExpand={() => toggleExpand(msg.id)}
-            onShowOriginal={() => setRawMessage(msg)}
-            onPreviewAttachment={(att) => setPreviewAttachment(att)}
-            onResumeDraft={() => openInlineDraftResume(msg)}
-          />
-        ))}
+        {junkMessagesInThread.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-foreground">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
+              <div className="min-w-0">
+                <p className="font-medium leading-snug">
+                  This message is in Spam.
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  Be careful with links or attachments from senders you do not recognize.
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {inboxMailbox && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="h-8 gap-1.5 text-xs"
+                  onClick={() =>
+                    void onRunEmailAction("move", junkEmailIds, inboxMailbox.id)
+                  }
+                >
+                  <ShieldCheck className="h-3.5 w-3.5" />
+                  Report not spam
+                </Button>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs text-destructive hover:text-destructive"
+                onClick={() =>
+                  void onRunEmailAction("delete_forever", junkEmailIds)
+                }
+              >
+                Delete forever
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {displayedMessages.map((msg: ThreadMessage) => {
+          const msgInTrash = isMessageInMailbox(msg, trashMailbox?.id);
+          const msgInJunk = isMessageInMailbox(msg, junkMailbox?.id);
+
+          return (
+            <MessageCard
+              key={msg.id}
+              slot={slot}
+              message={msg}
+              isExpanded={expandedIds.has(msg.id)}
+              isInTrash={msgInTrash}
+              isInJunk={msgInJunk}
+              showResumeDraft={Boolean(msg.keywords["$draft"] && !inlineComposer)}
+              onToggleExpand={() => toggleExpand(msg.id)}
+              onShowOriginal={() => setRawMessage(msg)}
+              onPreviewAttachment={(att) => setPreviewAttachment(att)}
+              onResumeDraft={() => openInlineDraftResume(msg)}
+              onToggleStar={() =>
+                void onRunEmailAction(
+                  msg.keywords["$flagged"] ? "unstar" : "star",
+                  [msg.id]
+                )
+              }
+              onReply={() => openInlineComposer("reply", msg)}
+              onReplyAll={() => openInlineComposer("replyAll", msg)}
+              onForward={() => openInlineComposer("forward", msg)}
+              onDeleteMessage={() =>
+                void onRunEmailAction(
+                  msgInTrash ? "delete_forever" : "trash",
+                  [msg.id]
+                )
+              }
+              onMarkUnreadFromHere={() => {
+                const ids = getMarkUnreadFromHereIds(detail.messages, msg.id);
+                if (ids.length > 0) {
+                  void onRunEmailAction("mark_unread", ids);
+                }
+              }}
+              onToggleSpam={() => {
+                if (msgInJunk && inboxMailbox) {
+                  void onRunEmailAction("move", [msg.id], inboxMailbox.id);
+                } else {
+                  void onRunEmailAction("spam", [msg.id]);
+                }
+              }}
+            />
+          );
+        })}
+
+        {hiddenMessages.length > 0 && hiddenReason && (
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-dashed bg-muted/30 px-4 py-2.5 text-xs text-muted-foreground">
+            <span>
+              {hiddenMessages.length}{" "}
+              {hiddenMessages.length === 1 ? "message" : "messages"}{" "}
+              {hiddenReason === "junk_or_trash"
+                ? "in Spam or Trash"
+                : hiddenReason === "non_junk"
+                  ? "not in Spam"
+                  : "not in Trash"}
+            </span>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              className="h-7 px-2.5 text-xs font-medium text-foreground"
+              onClick={() => setShowHiddenScoped((prev) => !prev)}
+            >
+              {showHiddenScoped ? "Hide messages" : "View messages"}
+            </Button>
+          </div>
+        )}
 
         {/* Inline Reply / Reply All / Forward Panel or Action Buttons */}
         {inlineComposer ? (

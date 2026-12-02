@@ -94,6 +94,57 @@ impl JmapClient {
         let mut seen = HashSet::new();
         target_email_ids.retain(|id| seen.insert(id.clone()));
 
+        // When reporting spam at the thread level, exclude messages already in Trash
+        if req.action == "spam" && req.email_ids.is_empty() && !target_email_ids.is_empty() {
+            if let Some(trash_mb) = mailboxes
+                .iter()
+                .find(|m| m.role.as_deref() == Some("trash"))
+            {
+                let mb_resp = self
+                    .call_jmap(
+                        &session.api_url,
+                        email,
+                        password,
+                        vec![JMAP_CORE, JMAP_MAIL],
+                        vec![json!([
+                            "Email/get",
+                            {
+                                "accountId": account_id,
+                                "ids": target_email_ids,
+                                "properties": ["id", "mailboxIds"]
+                            },
+                            "e0"
+                        ])],
+                    )
+                    .await?;
+                if let Ok(responses) = extract_method_responses(&mb_resp) {
+                    let mut non_trash = HashSet::new();
+                    for (method_name, result_obj, call_id) in iter_method_responses(responses) {
+                        if method_name == "Email/get" && call_id == "e0" {
+                            if let Some(list) = result_obj.get("list").and_then(|v| v.as_array()) {
+                                for item in list {
+                                    let id = item.get("id").and_then(|v| v.as_str());
+                                    let in_trash = item
+                                        .get("mailboxIds")
+                                        .and_then(|m| m.get(&trash_mb.id))
+                                        .and_then(|v| v.as_bool())
+                                        .unwrap_or(false);
+                                    if let Some(id_str) = id {
+                                        if !in_trash {
+                                            non_trash.insert(id_str.to_string());
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if !non_trash.is_empty() {
+                        target_email_ids.retain(|id| non_trash.contains(id));
+                    }
+                }
+            }
+        }
+
         if target_email_ids.is_empty() {
             return Ok(ActionResponse {
                 ok: true,
